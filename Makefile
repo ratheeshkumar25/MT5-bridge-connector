@@ -1,17 +1,16 @@
-.PHONY: run dependencies build clean
+APP=mt5-bridge
 
-# Run the application
+build:
+	go build -o bin/$(APP) ./cmd
+
 run:
 	go run ./cmd
 
-# Download dependencies
-dependencies:
+modules:
 	go mod tidy
 
-# Build the Go application
-build:
-	go build -o bin/mt-5-bridge ./cmd
+docker:
+	docker build -t $(APP):latest .
 
-# Clean build artifacts
 clean:
-	rm -rf bin/
+	rm -rf bin
