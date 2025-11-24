@@ -25,7 +25,7 @@ type App struct {
 	repo *mysqladapter.MySQLRepo
 	nats *natsadapter.NatsClient
 	mt   *mtsocketadapter.TCPClient
-	api  *httpapi.HTTPServer
+	api  *httpapi.FiberServer
 }
 
 // Run is called from main()
@@ -108,9 +108,9 @@ func (a *App) start() error {
 	uc := usecase.NewOrderUseCase(a.repo, a.nats, a.mt)
 
 	// =============================
-	// Init HTTP API
+	// Init HTTP API (Fiber)
 	// =============================
-	a.api = httpapi.NewServer(a.cfg.HTTPAddr, uc)
+	a.api = httpapi.NewFiberServer(a.cfg.HTTPAddr, uc)
 
 	// Start HTTP server
 	go func() {

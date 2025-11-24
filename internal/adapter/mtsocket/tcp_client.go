@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math/rand"
 	"net"
 	"sync"
@@ -109,7 +110,7 @@ func (c *TCPClient) Connect(ctx context.Context) error {
 			}
 
 			// Start read/write loops
-			readCtx, cancel := context.WithCancel(ctx)
+			readCtx, cancel := context.WithCancel(context.Background())
 			c.readCancel = cancel
 
 			go c.readLoop(readCtx, conn)
@@ -210,6 +211,106 @@ func (c *TCPClient) SendOrder(ctx context.Context, o *domain.Order) (string, err
 }
 
 // ==========================
+// ClosePosition
+// ==========================
+
+func (c *TCPClient) ClosePosition(ctx context.Context, req *domain.ClosePositionRequest) (string, error) {
+	reqID := c.nextReqID()
+
+	payload := map[string]interface{}{
+		"req_id": reqID,
+		"type":   "close_position",
+		"body":   req,
+		"ts":     time.Now().UTC().Format(time.RFC3339Nano),
+	}
+
+	return c.sendRequest(ctx, reqID, payload)
+}
+
+// ==========================
+// ModifyPosition
+// ==========================
+
+func (c *TCPClient) ModifyPosition(ctx context.Context, req *domain.ModifyPositionRequest) (string, error) {
+	reqID := c.nextReqID()
+
+	payload := map[string]interface{}{
+		"req_id": reqID,
+		"type":   "modify_position",
+		"body":   req,
+		"ts":     time.Now().UTC().Format(time.RFC3339Nano),
+	}
+
+	return c.sendRequest(ctx, reqID, payload)
+}
+
+// ==========================
+// GetPositions
+// ==========================
+
+func (c *TCPClient) GetPositions(ctx context.Context, symbol string) (string, error) {
+	reqID := c.nextReqID()
+
+	body := map[string]interface{}{}
+	if symbol != "" {
+		body["symbol"] = symbol
+	}
+
+	payload := map[string]interface{}{
+		"req_id": reqID,
+		"type":   "get_positions",
+		"body":   body,
+		"ts":     time.Now().UTC().Format(time.RFC3339Nano),
+	}
+
+	return c.sendRequest(ctx, reqID, payload)
+}
+
+// ==========================
+// GetAccountInfo
+// ==========================
+
+func (c *TCPClient) GetAccountInfo(ctx context.Context) (string, error) {
+	reqID := c.nextReqID()
+
+	payload := map[string]interface{}{
+		"req_id": reqID,
+		"type":   "get_account",
+		"ts":     time.Now().UTC().Format(time.RFC3339Nano),
+	}
+
+	return c.sendRequest(ctx, reqID, payload)
+}
+
+// ==========================
+// sendRequest (helper)
+// ==========================
+
+func (c *TCPClient) sendRequest(ctx context.Context, reqID string, payload map[string]interface{}) (string, error) {
+	b, err := json.Marshal(payload)
+	if err != nil {
+		return "", err
+	}
+
+	waitCh := make(chan domain.MTResponse, 1)
+	c.respWaiters.Store(reqID, waitCh)
+	c.outstanding.Store(reqID, b)
+
+	select {
+	case c.writerCh <- frame(b):
+		return reqID, nil
+	case <-ctx.Done():
+		c.respWaiters.Delete(reqID)
+		c.outstanding.Delete(reqID)
+		return "", ctx.Err()
+	case <-time.After(3 * time.Second):
+		c.respWaiters.Delete(reqID)
+		c.outstanding.Delete(reqID)
+		return "", errors.New("send queue full")
+	}
+}
+
+// ==========================
 // WaitForResponse
 // ==========================
 
@@ -252,7 +353,7 @@ func (c *TCPClient) readLoop(ctx context.Context, conn net.Conn) {
 		}
 
 		header := make([]byte, 4)
-		_, err := reader.Read(header)
+		_, err := io.ReadFull(reader, header)
 		if err != nil {
 			if c.readCancel != nil {
 				c.readCancel()
@@ -269,7 +370,7 @@ func (c *TCPClient) readLoop(ctx context.Context, conn net.Conn) {
 		}
 
 		data := make([]byte, length)
-		_, err = reader.Read(data)
+		_, err = io.ReadFull(reader, data)
 		if err != nil {
 			if c.readCancel != nil {
 				c.readCancel()
